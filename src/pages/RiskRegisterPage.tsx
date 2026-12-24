@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, Edit3, X } from 'lucide-react';
 import { useCompliance } from '../context/ComplianceContext';
 import type { RiskItem, RiskStatus, TrustCategory } from '../types/compliance';
@@ -8,6 +8,7 @@ import {
   formatShortDate,
   generateId,
   getRiskLevel,
+  isValidIsoDate,
 } from '../utils/compliance';
 import { StatusText, getRiskStatusTone, getSeverityTone } from '../components/StatusText';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -41,7 +42,17 @@ export function RiskRegisterPage() {
     mitigationPlan: '',
     dueDate: '2027-02-15',
     status: 'Open',
+    linkedControlId: '',
   });
+
+  useEffect(() => {
+    if (!formOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFormOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [formOpen]);
 
   const cellCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -111,9 +122,19 @@ export function RiskRegisterPage() {
       setFormError('Provide a brief mitigation plan.');
       return;
     }
+    if (!isValidIsoDate(form.dueDate)) {
+      setFormError('Due date must be a valid YYYY-MM-DD date.');
+      return;
+    }
 
+    const cleanLinked = form.linkedControlId?.trim() || undefined;
     if (editingId) {
-      updateRisk(editingId, { ...form, title: form.title.trim(), mitigationPlan: form.mitigationPlan.trim() });
+      updateRisk(editingId, {
+        ...form,
+        title: form.title.trim(),
+        mitigationPlan: form.mitigationPlan.trim(),
+        linkedControlId: cleanLinked,
+      });
     } else {
       addRisk({
         id: generateId('RSK'),
@@ -121,6 +142,7 @@ export function RiskRegisterPage() {
         title: form.title.trim(),
         description: form.description.trim() || form.title.trim(),
         mitigationPlan: form.mitigationPlan.trim(),
+        linkedControlId: cleanLinked,
       });
     }
     setFormOpen(false);
@@ -522,6 +544,23 @@ export function RiskRegisterPage() {
                   {RISK_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
                 </select>
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="risk-control" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                Linked Control (Optional)
+              </label>
+              <select
+                id="risk-control"
+                value={form.linkedControlId || ''}
+                onChange={(e) => setForm((p) => ({ ...p, linkedControlId: e.target.value }))}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-[#24324a] bg-slate-50 dark:bg-[#0b111e] text-slate-900 dark:text-white"
+              >
+                <option value="">None</option>
+                {state.controls.map((c) => (
+                  <option key={c.id} value={c.id}>{c.id} — {c.name}</option>
+                ))}
+              </select>
             </div>
 
             <div className="pt-2 flex justify-end gap-3">

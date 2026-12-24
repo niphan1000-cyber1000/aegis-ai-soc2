@@ -1,17 +1,19 @@
-import React, { useMemo, useState } from 'react';
-import { Plus, Search, Trash2, X, FileText, AlertCircle } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Plus, Search, Trash2, Edit3, X, FileText, AlertCircle } from 'lucide-react';
 import { useCompliance } from '../context/ComplianceContext';
 import type { EvidenceItem, EvidenceReviewStatus } from '../types/compliance';
 import {
+  EVIDENCE_REVIEW_STATUSES,
   daysUntil,
   formatShortDate,
   generateId,
   getEvidenceExpirationState,
+  isValidIsoDate,
 } from '../utils/compliance';
 import { StatusText, getEvidenceTone } from '../components/StatusText';
 import { ConfirmModal } from '../components/ConfirmModal';
 
-const REVIEW_STATUSES: EvidenceReviewStatus[] = ['Approved', 'Pending Review', 'Rejected', 'Expired'];
+const REVIEW_STATUSES: EvidenceReviewStatus[] = EVIDENCE_REVIEW_STATUSES;
 const ALLOWED_FILE_TYPES = ['PDF', 'CSV', 'XLSX', 'JSON', 'PNG'];
 
 export function EvidenceVaultPage() {
@@ -19,18 +21,29 @@ export function EvidenceVaultPage() {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<EvidenceItem | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   const [title, setTitle] = useState('');
   const [owner, setOwner] = useState(state.profile.securityLead);
-  const [selectedControlId, setSelectedControlId] = useState(state.controls[0]?.id || 'CC6.1');
+  const [selectedControlIds, setSelectedControlIds] = useState<string[]>([]);
   const [collectionDate, setCollectionDate] = useState(new Date().toISOString().slice(0, 10));
   const [expirationDate, setExpirationDate] = useState('2027-06-30');
+  const [reviewStatus, setReviewStatus] = useState<EvidenceReviewStatus>('Pending Review');
   const [fileName, setFileName] = useState('');
   const [fileType, setFileType] = useState('PDF');
   const [fileSizeKb, setFileSizeKb] = useState(250);
   const [notes, setNotes] = useState('');
+
+  useEffect(() => {
+    if (!formOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFormOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [formOpen]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -50,6 +63,44 @@ export function EvidenceVaultPage() {
     });
   }, [state.evidence, query, statusFilter]);
 
+  const openCreateModal = () => {
+    setEditingId(null);
+    setTitle('');
+    setOwner(state.profile.securityLead);
+    setSelectedControlIds(state.controls[0]?.id ? [state.controls[0].id] : []);
+    setCollectionDate(new Date().toISOString().slice(0, 10));
+    setExpirationDate('2027-06-30');
+    setReviewStatus('Pending Review');
+    setFileName('');
+    setFileType('PDF');
+    setFileSizeKb(250);
+    setNotes('');
+    setFormError(null);
+    setFormOpen(true);
+  };
+
+  const openEditModal = (ev: EvidenceItem) => {
+    setEditingId(ev.id);
+    setTitle(ev.title);
+    setOwner(ev.owner);
+    setSelectedControlIds([...ev.linkedControlIds]);
+    setCollectionDate(ev.collectionDate);
+    setExpirationDate(ev.expirationDate);
+    setReviewStatus(ev.reviewStatus);
+    setFileName(ev.fileName);
+    setFileType(ev.fileType);
+    setFileSizeKb(ev.fileSizeKb);
+    setNotes(ev.notes);
+    setFormError(null);
+    setFormOpen(true);
+  };
+
+  const toggleLinkedControl = (controlId: string) => {
+    setSelectedControlIds((prev) =>
+      prev.includes(controlId) ? prev.filter((id) => id !== controlId) : [...prev, controlId]
+    );
+  };
+
   const handleFileMetadataPick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -66,7 +117,7 @@ export function EvidenceVaultPage() {
     e.target.value = '';
   };
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (title.trim().length < 3) {
       setFormError('Evidence title must be at least 3 characters.');
@@ -76,29 +127,36 @@ export function EvidenceVaultPage() {
       setFormError('Demo file name is required.');
       return;
     }
+    if (!isValidIsoDate(collectionDate) || !isValidIsoDate(expirationDate)) {
+      setFormError('Collection and expiration dates must be valid YYYY-MM-DD dates.');
+      return;
+    }
     if (expirationDate < collectionDate) {
       setFormError('Expiration date must be on or after the collection date.');
       return;
     }
 
-    const newItem: EvidenceItem = {
-      id: generateId('EV'),
+    const payload: EvidenceItem = {
+      id: editingId || generateId('EV'),
       title: title.trim(),
       owner: owner.trim() || state.profile.securityLead,
-      linkedControlIds: selectedControlId ? [selectedControlId] : [],
+      linkedControlIds: selectedControlIds,
       collectionDate,
       expirationDate,
-      reviewStatus: 'Pending Review',
+      reviewStatus,
       fileName: fileName.trim(),
       fileType,
       fileSizeKb: Math.max(1, Math.min(50000, Number(fileSizeKb) || 120)),
       notes: notes.trim() || 'Demo metadata only — no confidential file content uploaded.',
     };
-    addEvidence(newItem);
+
+    const res = editingId ? updateEvidence(editingId, payload) : addEvidence(payload);
+    if (!res.ok) {
+      setFormError(res.message || 'Unable to save evidence record.');
+      return;
+    }
+
     setFormOpen(false);
-    setTitle('');
-    setFileName('');
-    setNotes('');
     setFormError(null);
   };
 
@@ -110,12 +168,12 @@ export function EvidenceVaultPage() {
             Evidence Vault
           </h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Track audit artifact metadata, linked controls, reviewer approvals, and 30-day expiration alerts.
+            Track audit artifact metadata, linked controls, reviewer approvals, and automatic expiry exclusions.
           </p>
         </div>
         <button
           type="button"
-          onClick={() => setFormOpen(true)}
+          onClick={openCreateModal}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-cyan-600 hover:bg-cyan-500 text-white transition-colors whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
@@ -127,14 +185,14 @@ export function EvidenceVaultPage() {
       <div className="rounded-xl border border-amber-500/30 bg-amber-50/70 dark:bg-amber-950/20 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
         <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
         <span>
-          Demo metadata vault only: selecting a file extracts only name, type, and size. Never store real confidential audit files or credentials in browser storage.
+          Demo metadata vault only: selecting a file extracts only name, type, and size. Never store real confidential audit files or credentials in browser storage. Evidence metadata notes and file names are never sent to AI endpoints.
         </span>
       </div>
 
       {/* Compact Summary Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-xl border border-slate-200 dark:border-[#1a2538] bg-white dark:bg-[#0f1624] p-4">
-          <span className="text-xs text-slate-500 dark:text-slate-400">Evidence Coverage</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400">Verified Evidence Coverage</span>
           <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-cyan-600 dark:text-cyan-400">
             {metrics.evidenceCoveragePercent}%
           </p>
@@ -152,7 +210,7 @@ export function EvidenceVaultPage() {
           </p>
         </div>
         <div className="rounded-xl border border-slate-200 dark:border-[#1a2538] bg-white dark:bg-[#0f1624] p-4">
-          <span className="text-xs text-slate-500 dark:text-slate-400">Expired</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400">Expired (Excluded)</span>
           <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-rose-600 dark:text-rose-400">
             {metrics.expiredEvidenceCount}
           </p>
@@ -194,21 +252,24 @@ export function EvidenceVaultPage() {
       {/* Evidence Table */}
       <div className="rounded-xl border border-slate-200 dark:border-[#1a2538] bg-white dark:bg-[#0f1624] overflow-hidden">
         {filtered.length === 0 ? (
-          <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
-            No evidence metadata records match this filter.
+          <div className="p-10 text-center space-y-2">
+            <p className="text-sm font-medium text-slate-900 dark:text-white">No evidence records found</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              No evidence metadata records match this filter. Adjust search criteria or log a new artifact.
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-[#1a2538] text-xs font-medium text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-[#0b111e]">
-                  <th className="py-3 px-4 whitespace-nowrap">Evidence</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Linked Controls</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Owner</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Collected</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Expiration</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Review Status</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Evidence</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Linked Controls</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Owner</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Collected</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Expiration</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Review Status</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-[#182235] text-sm">
@@ -217,8 +278,8 @@ export function EvidenceVaultPage() {
                   const days = daysUntil(ev.expirationDate);
                   return (
                     <tr key={ev.id} className="hover:bg-slate-50/80 dark:hover:bg-[#131d31]/60 transition-colors">
-                      <td className="py-3 px-4 min-w-[240px]">
-                        <div className="flex items-start gap-2.5">
+                      <td className="py-3 px-3 max-w-[260px]">
+                        <div className="flex items-start gap-2.5 min-w-0">
                           <FileText className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
                           <div className="min-w-0">
                             <p className="font-medium text-slate-900 dark:text-slate-100 truncate">{ev.title}</p>
@@ -228,16 +289,16 @@ export function EvidenceVaultPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs text-cyan-700 dark:text-cyan-400 whitespace-nowrap">
-                        {ev.linkedControlIds.join(', ') || '—'}
+                      <td className="py-3 px-3 font-mono text-xs text-cyan-700 dark:text-cyan-400 max-w-[140px] truncate">
+                        {ev.linkedControlIds.join(', ') || 'Unlinked'}
                       </td>
-                      <td className="py-3 px-4 text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                      <td className="py-3 px-3 text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         {ev.owner}
                       </td>
-                      <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      <td className="py-3 px-3 font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
                         {formatShortDate(ev.collectionDate)}
                       </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
+                      <td className="py-3 px-3 whitespace-nowrap">
                         <div className="flex flex-col">
                           <span className="font-mono tabular-nums text-xs text-slate-700 dark:text-slate-300">
                             {formatShortDate(ev.expirationDate)}
@@ -248,13 +309,17 @@ export function EvidenceVaultPage() {
                                 expState === 'Expired' ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'
                               }`}
                             >
-                              {expState === 'Expired' ? `${Math.abs(days)}d expired` : `Expires in ${days}d`}
+                              {expState === 'Expired'
+                                ? ev.reviewStatus === 'Expired' && days >= 0
+                                  ? 'Marked expired'
+                                  : `${Math.abs(days)}d expired`
+                                : `Expires in ${days}d`}
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <div className="flex items-center gap-2">
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <div className="flex flex-col items-start gap-1">
                           <select
                             aria-label={`Change review status for ${ev.id}`}
                             value={ev.reviewStatus}
@@ -267,18 +332,32 @@ export function EvidenceVaultPage() {
                               <option key={s} value={s}>{s}</option>
                             ))}
                           </select>
-                          <StatusText label={expState === 'Valid' ? 'Active' : expState} tone={getEvidenceTone(expState)} className="hidden xl:inline-flex" />
+                          <StatusText
+                            label={expState === 'Valid' ? 'Active' : expState}
+                            tone={getEvidenceTone(expState)}
+                            className="text-[11px]"
+                          />
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(ev)}
-                          aria-label={`Delete evidence ${ev.id}`}
-                          className="p-1.5 rounded-md text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-800/70"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(ev)}
+                            aria-label={`Edit evidence ${ev.id}`}
+                            className="p-1.5 rounded-md text-slate-500 hover:text-cyan-600 dark:text-slate-400 dark:hover:text-cyan-400 hover:bg-slate-100 dark:hover:bg-slate-800/70"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(ev)}
+                            aria-label={`Delete evidence ${ev.id}`}
+                            className="p-1.5 rounded-md text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-800/70"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -289,7 +368,7 @@ export function EvidenceVaultPage() {
         )}
       </div>
 
-      {/* Add Evidence Modal */}
+      {/* Add / Edit Evidence Modal */}
       {formOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4"
@@ -298,14 +377,19 @@ export function EvidenceVaultPage() {
           aria-labelledby="evidence-modal-title"
         >
           <form
-            onSubmit={handleCreate}
-            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-[#1f2d45] bg-white dark:bg-[#0f1624] p-6 shadow-2xl space-y-4"
+            onSubmit={handleSubmit}
+            className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-[#1f2d45] bg-white dark:bg-[#0f1624] p-6 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 id="evidence-modal-title" className="text-base font-semibold text-slate-900 dark:text-white">
-                Log evidence metadata
+                {editingId ? `Edit evidence ${editingId}` : 'Log evidence metadata'}
               </h3>
-              <button type="button" onClick={() => setFormOpen(false)} aria-label="Close evidence dialog" className="p-1 text-slate-400 hover:text-white">
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                aria-label="Close evidence dialog"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -330,22 +414,37 @@ export function EvidenceVaultPage() {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="ev-control" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                  Linked Control
-                </label>
-                <select
-                  id="ev-control"
-                  value={selectedControlId}
-                  onChange={(e) => setSelectedControlId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-[#24324a] bg-slate-50 dark:bg-[#0b111e] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500"
-                >
-                  {state.controls.map((c) => (
-                    <option key={c.id} value={c.id}>{c.id} — {c.name}</option>
-                  ))}
-                </select>
+            <div>
+              <span className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                Linked Controls ({selectedControlIds.length} selected)
+              </span>
+              <div className="max-h-32 overflow-y-auto rounded-lg border border-slate-200 dark:border-[#24324a] bg-slate-50 dark:bg-[#0b111e] p-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {state.controls.map((c) => {
+                  const checked = selectedControlIds.includes(c.id);
+                  return (
+                    <label
+                      key={c.id}
+                      className={`flex items-center gap-2 px-2 py-1 rounded text-xs cursor-pointer transition-colors ${
+                        checked
+                          ? 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-200'
+                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-slate-800/50'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleLinkedControl(c.id)}
+                        className="accent-cyan-600"
+                      />
+                      <span className="font-mono shrink-0">{c.id}</span>
+                      <span className="truncate">{c.name}</span>
+                    </label>
+                  );
+                })}
               </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="ev-owner" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
                   Owner
@@ -357,6 +456,21 @@ export function EvidenceVaultPage() {
                   onChange={(e) => setOwner(e.target.value)}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-[#24324a] bg-slate-50 dark:bg-[#0b111e] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500"
                 />
+              </div>
+              <div>
+                <label htmlFor="ev-status" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                  Review Status
+                </label>
+                <select
+                  id="ev-status"
+                  value={reviewStatus}
+                  onChange={(e) => setReviewStatus(e.target.value as EvidenceReviewStatus)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-[#24324a] bg-slate-50 dark:bg-[#0b111e] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                >
+                  {REVIEW_STATUSES.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -421,7 +535,7 @@ export function EvidenceVaultPage() {
 
             <div>
               <label htmlFor="ev-notes" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                Review Notes (Optional)
+                Review Notes (Optional — local only, never sent to AI)
               </label>
               <textarea
                 id="ev-notes"
@@ -445,7 +559,7 @@ export function EvidenceVaultPage() {
                 type="submit"
                 className="px-4 py-2 rounded-lg text-xs font-medium bg-cyan-600 hover:bg-cyan-500 text-white"
               >
-                Save metadata
+                {editingId ? 'Save changes' : 'Save metadata'}
               </button>
             </div>
           </form>
@@ -455,7 +569,7 @@ export function EvidenceVaultPage() {
       <ConfirmModal
         open={Boolean(deleteTarget)}
         title={`Delete evidence ${deleteTarget?.id}?`}
-        description="This removes the demo evidence metadata entry from your local workspace."
+        description="This removes the evidence metadata entry and immediately recalculates effective evidence status and readiness estimates for any linked controls."
         confirmLabel="Delete record"
         danger
         onCancel={() => setDeleteTarget(null)}

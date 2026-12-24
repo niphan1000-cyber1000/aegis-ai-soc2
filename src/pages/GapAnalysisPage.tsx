@@ -5,6 +5,7 @@ import { runAiGapAnalysis } from '../services/aiService';
 import type { GapFinding, TrustCategory } from '../types/compliance';
 import { TRUST_CATEGORIES, generateId } from '../utils/compliance';
 import { StatusText, getSeverityTone } from '../components/StatusText';
+import { ConfirmModal } from '../components/ConfirmModal';
 
 export function GapAnalysisPage() {
   const {
@@ -21,8 +22,10 @@ export function GapAnalysisPage() {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<'All' | GapFinding['status']>('All');
+  const [dismissTarget, setDismissTarget] = useState<GapFinding | null>(null);
+  const [confirmRescanOpen, setConfirmRescanOpen] = useState(false);
 
-  const handleRunScan = async () => {
+  const executeScan = async () => {
     setRunning(true);
     setError(null);
     try {
@@ -38,6 +41,15 @@ export function GapAnalysisPage() {
     } finally {
       setRunning(false);
     }
+  };
+
+  const handleRunScan = () => {
+    const hasReviewed = state.gaps.some((g) => g.status !== 'Draft');
+    if (hasReviewed) {
+      setConfirmRescanOpen(true);
+      return;
+    }
+    void executeScan();
   };
 
   const handleConvertToRisk = (gap: GapFinding) => {
@@ -244,7 +256,7 @@ export function GapAnalysisPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => updateGapStatus(gap.id, 'Dismissed')}
+                    onClick={() => setDismissTarget(gap)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                   >
                     <XCircle className="w-3.5 h-3.5" />
@@ -261,6 +273,33 @@ export function GapAnalysisPage() {
           ))}
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(dismissTarget)}
+        title="Dismiss draft gap finding?"
+        description={`Mark "${dismissTarget?.title}" as dismissed? You can still review dismissed items under the Dismissed filter tab.`}
+        confirmLabel="Dismiss finding"
+        danger
+        onCancel={() => setDismissTarget(null)}
+        onConfirm={() => {
+          if (dismissTarget) {
+            updateGapStatus(dismissTarget.id, 'Dismissed');
+            setDismissTarget(null);
+          }
+        }}
+      />
+
+      <ConfirmModal
+        open={confirmRescanOpen}
+        title="Replace current gap findings?"
+        description="Running a new gap scan replaces the existing list, including findings already marked as reviewed or dismissed."
+        confirmLabel="Run new scan"
+        onCancel={() => setConfirmRescanOpen(false)}
+        onConfirm={() => {
+          setConfirmRescanOpen(false);
+          void executeScan();
+        }}
+      />
     </div>
   );
 }

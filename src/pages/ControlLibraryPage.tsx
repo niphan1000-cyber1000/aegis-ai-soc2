@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Plus, Search, X, Trash2, Edit3, Eye } from 'lucide-react';
 import { useCompliance } from '../context/ComplianceContext';
 import type {
@@ -9,13 +9,20 @@ import type {
   ImplementationStatus,
   TrustCategory,
 } from '../types/compliance';
-import { TRUST_CATEGORIES, formatShortDate, validateControlInput } from '../utils/compliance';
+import {
+  EVIDENCE_STATUSES,
+  TRUST_CATEGORIES,
+  formatShortDate,
+  getEffectiveEvidenceStatus,
+  getEvidenceExpirationState,
+  validateControlInput,
+} from '../utils/compliance';
 import { StatusText, getEvidenceTone, getImplTone, getSeverityTone } from '../components/StatusText';
 import { ConfirmModal } from '../components/ConfirmModal';
 
 const PRIORITIES: ControlPriority[] = ['Critical', 'High', 'Medium', 'Low'];
 const IMPL_STATUSES: ImplementationStatus[] = ['Implemented', 'In Progress', 'Needs Review', 'Not Started'];
-const EV_STATUSES: EvidenceStatus[] = ['Verified', 'Pending Review', 'Expiring Soon', 'Missing'];
+const EV_STATUSES: EvidenceStatus[] = EVIDENCE_STATUSES;
 
 function emptyControlForm(defaultOwner: string): Control {
   return {
@@ -33,7 +40,7 @@ function emptyControlForm(defaultOwner: string): Control {
 }
 
 export function ControlLibraryPage() {
-  const { state, addControl, updateControl, deleteControl, openCopilot } = useCompliance();
+  const { state, effectiveControls, addControl, updateControl, deleteControl, openCopilot } = useCompliance();
   const [searchParams] = useSearchParams();
   const initialCategory = searchParams.get('category') || 'All';
 
@@ -43,16 +50,33 @@ export function ControlLibraryPage() {
   const [evidenceFilter, setEvidenceFilter] = useState<string>('All');
   const [priorityFilter, setPriorityFilter] = useState<string>('All');
 
-  const [drawerControl, setDrawerControl] = useState<Control | null>(null);
+  const [drawerControlId, setDrawerControlId] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formData, setFormData] = useState<Control>(() => emptyControlForm(state.profile.securityLead));
   const [formError, setFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Control | null>(null);
 
+  const drawerControl = useMemo(
+    () => (drawerControlId ? effectiveControls.find((c) => c.id === drawerControlId) || null : null),
+    [drawerControlId, effectiveControls]
+  );
+
+  useEffect(() => {
+    if (!drawerControlId && !formOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (formOpen) setFormOpen(false);
+        else if (drawerControlId) setDrawerControlId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawerControlId, formOpen]);
+
   const filteredControls = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return state.controls.filter((c) => {
+    return effectiveControls.filter((c) => {
       const matchQuery =
         !q ||
         c.id.toLowerCase().includes(q) ||
@@ -65,12 +89,21 @@ export function ControlLibraryPage() {
       const matchPri = priorityFilter === 'All' || c.priority === priorityFilter;
       return matchQuery && matchCat && matchStatus && matchEv && matchPri;
     });
-  }, [state.controls, query, categoryFilter, statusFilter, evidenceFilter, priorityFilter]);
+  }, [effectiveControls, query, categoryFilter, statusFilter, evidenceFilter, priorityFilter]);
 
   const linkedEvidence = useMemo(() => {
     if (!drawerControl) return [];
     return state.evidence.filter((e) => e.linkedControlIds.includes(drawerControl.id));
   }, [drawerControl, state.evidence]);
+
+  const deleteRefCounts = useMemo(() => {
+    if (!deleteTarget) return { evidence: 0, risks: 0, gaps: 0 };
+    return {
+      evidence: state.evidence.filter((e) => e.linkedControlIds.includes(deleteTarget.id)).length,
+      risks: state.risks.filter((r) => r.linkedControlId === deleteTarget.id).length,
+      gaps: state.gaps.filter((g) => g.linkedControlId === deleteTarget.id).length,
+    };
+  }, [deleteTarget, state.evidence, state.risks, state.gaps]);
 
   const openCreateModal = () => {
     setEditingId(null);
@@ -94,10 +127,9 @@ export function ControlLibraryPage() {
       return;
     }
     const cleanId = formData.id.trim().toUpperCase();
-    if (!editingId && state.controls.some((c) => c.id.toUpperCase() === cleanId)) {
-      setFormError(`Control ID "${cleanId}" already exists.`);
-      return;
-    }
+    const derivedEvidenceStatus = editingId
+      ? getEffectiveEvidenceStatus(editingId, state.evidence)
+      : 'Missing';
 
     const payload: Control = {
       ...formData,
@@ -106,13 +138,17 @@ export function ControlLibraryPage() {
       owner: formData.owner.trim(),
       description: formData.description.trim(),
       criteriaRef: formData.criteriaRef.trim() || cleanId,
+      evidenceStatus: derivedEvidenceStatus,
     };
 
     if (editingId) {
       updateControl(editingId, payload);
-      if (drawerControl?.id === editingId) setDrawerControl(payload);
     } else {
-      addControl(payload);
+      const res = addControl(payload);
+      if (!res.ok) {
+        setFormError(res.message || 'Unable to add control.');
+        return;
+      }
     }
     setFormOpen(false);
   };
@@ -231,7 +267,7 @@ export function ControlLibraryPage() {
         </div>
         <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
           <span className="font-mono tabular-nums">
-            Showing {filteredControls.length} of {state.controls.length} controls
+            Showing {filteredControls.length} of {effectiveControls.length} controls
           </span>
           {hasFilters && (
             <button
@@ -300,7 +336,7 @@ export function ControlLibraryPage() {
                     <td className="py-3 px-4">
                       <button
                         type="button"
-                        onClick={() => setDrawerControl(control)}
+                        onClick={() => setDrawerControlId(control.id)}
                         className="text-left font-medium text-slate-900 dark:text-slate-100 hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors"
                       >
                         {control.name}
@@ -331,7 +367,7 @@ export function ControlLibraryPage() {
                       <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => setDrawerControl(control)}
+                          onClick={() => setDrawerControlId(control.id)}
                           aria-label={`View control ${control.id}`}
                           className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/70"
                         >
@@ -384,7 +420,7 @@ export function ControlLibraryPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setDrawerControl(null)}
+                  onClick={() => setDrawerControlId(null)}
                   aria-label="Close control details"
                   className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
                 >
@@ -419,24 +455,37 @@ export function ControlLibraryPage() {
               </div>
 
               <div>
-                <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">
-                  Linked Evidence ({linkedEvidence.length})
-                </h4>
+                <div className="flex items-center justify-between mb-2">
+                  <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Linked Evidence ({linkedEvidence.length})
+                  </h4>
+                  <Link
+                    to="/evidence"
+                    onClick={() => setDrawerControlId(null)}
+                    className="text-xs font-medium text-cyan-600 dark:text-cyan-400 hover:underline"
+                  >
+                    Manage in Vault
+                  </Link>
+                </div>
                 {linkedEvidence.length === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    No evidence records linked to this control yet.
+                    No evidence records linked to this control yet. Effective status is <strong>Missing</strong>.
                   </p>
                 ) : (
                   <ul className="divide-y divide-slate-100 dark:divide-[#182235]">
-                    {linkedEvidence.map((ev) => (
-                      <li key={ev.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
-                        <div className="min-w-0">
-                          <p className="font-medium text-slate-900 dark:text-slate-100 truncate">{ev.title}</p>
-                          <p className="font-mono text-slate-500 dark:text-slate-400">{ev.fileName}</p>
-                        </div>
-                        <StatusText label={ev.reviewStatus} tone={getEvidenceTone(ev.reviewStatus)} />
-                      </li>
-                    ))}
+                    {linkedEvidence.map((ev) => {
+                      const expState = getEvidenceExpirationState(ev);
+                      const displayLabel = expState === 'Expired' ? 'Expired' : ev.reviewStatus === 'Approved' && expState === 'Expiring Soon' ? 'Expiring Soon' : ev.reviewStatus;
+                      return (
+                        <li key={ev.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-medium text-slate-900 dark:text-slate-100 truncate">{ev.title}</p>
+                            <p className="font-mono text-slate-500 dark:text-slate-400">{ev.id} · expires {formatShortDate(ev.expirationDate)}</p>
+                          </div>
+                          <StatusText label={displayLabel} tone={getEvidenceTone(displayLabel)} />
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
@@ -612,21 +661,16 @@ export function ControlLibraryPage() {
               </div>
 
               <div>
-                <label htmlFor="ctrl-ev" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                  Evidence Status
-                </label>
-                <select
-                  id="ctrl-ev"
-                  value={formData.evidenceStatus}
-                  onChange={(e) =>
-                    setFormData((p) => ({ ...p, evidenceStatus: e.target.value as EvidenceStatus }))
-                  }
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-[#24324a] bg-slate-50 dark:bg-[#0b111e] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500"
-                >
-                  {EV_STATUSES.map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
+                <span className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                  Evidence Status (Derived)
+                </span>
+                <div className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-[#24324a] bg-slate-100/80 dark:bg-[#080d16] text-slate-600 dark:text-slate-300 flex items-center justify-between">
+                  <StatusText
+                    label={editingId ? getEffectiveEvidenceStatus(editingId, state.evidence) : 'Missing'}
+                    tone={getEvidenceTone(editingId ? getEffectiveEvidenceStatus(editingId, state.evidence) : 'Missing')}
+                  />
+                  <span className="text-[11px] text-slate-400">Auto</span>
+                </div>
               </div>
 
               <div>
@@ -665,14 +709,18 @@ export function ControlLibraryPage() {
       <ConfirmModal
         open={Boolean(deleteTarget)}
         title={`Delete control ${deleteTarget?.id}?`}
-        description="This removes the control from your demonstration workspace and recalculates Readiness Score immediately."
+        description={`This removes the control and recalculates your internal readiness estimate immediately.${
+          deleteRefCounts.evidence + deleteRefCounts.risks + deleteRefCounts.gaps > 0
+            ? ` Linked references will be cleared (${deleteRefCounts.evidence} evidence, ${deleteRefCounts.risks} risk, ${deleteRefCounts.gaps} gap record(s)).`
+            : ''
+        }`}
         confirmLabel="Delete control"
         danger
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => {
           if (deleteTarget) {
             deleteControl(deleteTarget.id);
-            if (drawerControl?.id === deleteTarget.id) setDrawerControl(null);
+            if (drawerControlId === deleteTarget.id) setDrawerControlId(null);
             setDeleteTarget(null);
           }
         }}

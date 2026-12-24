@@ -17,6 +17,7 @@ export function AegisCopilotDrawer() {
   const {
     state,
     aiStatus,
+    aiStatusLoading,
     copilotOpen,
     copilotSeedPrompt,
     copilotMessages,
@@ -108,7 +109,11 @@ export function AegisCopilotDrawer() {
                 Aegis Copilot
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {aiStatus.mode === 'live' ? `Live Gemini (${aiStatus.model})` : 'Demo Simulation · No backend AI key'}
+                {aiStatusLoading
+                  ? 'Checking AI backend...'
+                  : aiStatus.mode === 'live'
+                  ? `Live Gemini (${aiStatus.model})`
+                  : 'Demo Simulation · Static local mode'}
               </p>
             </div>
           </div>
@@ -163,7 +168,13 @@ export function AegisCopilotDrawer() {
                 )}
               </div>
               {msg.role === 'assistant' && msg.source && (
-                <span className="mt-1 px-1 text-[10px] text-slate-400 dark:text-slate-500">
+                <span
+                  className={`mt-1 px-1 text-[10px] font-medium ${
+                    msg.source === 'Live Gemini'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                >
                   {msg.source} · Draft guidance requiring human review
                 </span>
               )}

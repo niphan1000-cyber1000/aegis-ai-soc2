@@ -111,7 +111,10 @@ export function PolicyGeneratorPage() {
               <button
                 key={key}
                 type="button"
-                onClick={() => setSelectedKey(key)}
+                onClick={() => {
+                  setSelectedKey(key);
+                  setError(null);
+                }}
                 className={`w-full text-left rounded-xl border p-4 transition-colors ${
                   active
                     ? 'border-cyan-500/50 bg-cyan-50/70 dark:bg-cyan-500/10'

@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download, RotateCcw, Upload, Sun, Moon } from 'lucide-react';
 import { useCompliance } from '../context/ComplianceContext';
 import type { TrustCategory } from '../types/compliance';
-import { TRUST_CATEGORIES } from '../utils/compliance';
+import { TRUST_CATEGORIES, isValidIsoDate } from '../utils/compliance';
 import { StatusText } from '../components/StatusText';
 import { ConfirmModal } from '../components/ConfirmModal';
 
@@ -10,6 +10,7 @@ export function SettingsPage() {
   const {
     state,
     aiStatus,
+    aiStatusLoading,
     setTheme,
     updateProfile,
     importDemoState,
@@ -30,7 +31,20 @@ export function SettingsPage() {
     state.profile.applicableCategories
   );
   const [resetOpen, setResetOpen] = useState(false);
+  const [pendingImportJson, setPendingImportJson] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+
+  // Sync local form fields when workspace state is imported or reset
+  useEffect(() => {
+    setName(state.profile.name);
+    setIndustry(state.profile.industry);
+    setCloudEnvironment(state.profile.cloudEnvironment);
+    setFramework(state.profile.framework);
+    setSecurityLead(state.profile.securityLead);
+    setAuditTargetDate(state.profile.auditTargetDate);
+    setObservationWindowMonths(state.profile.observationWindowMonths);
+    setApplicableCategories(state.profile.applicableCategories);
+  }, [state.profile]);
 
   const toggleCategory = (cat: TrustCategory) => {
     if (cat === 'Security') return;
@@ -43,6 +57,10 @@ export function SettingsPage() {
     e.preventDefault();
     if (name.trim().length < 2) {
       notify('Organization name must be at least 2 characters.', 'error');
+      return;
+    }
+    if (!isValidIsoDate(auditTargetDate)) {
+      notify('Audit target date must be a valid YYYY-MM-DD date.', 'error');
       return;
     }
     updateProfile({
@@ -84,13 +102,20 @@ export function SettingsPage() {
       return;
     }
     const text = await file.text();
-    const res = importDemoState(text);
+    setPendingImportJson(text);
+    setImportError(null);
+    e.target.value = '';
+  };
+
+  const confirmImport = () => {
+    if (!pendingImportJson) return;
+    const res = importDemoState(pendingImportJson);
     if (!res.ok) {
       setImportError(res.message);
     } else {
       setImportError(null);
     }
-    e.target.value = '';
+    setPendingImportJson(null);
   };
 
   return (
@@ -246,15 +271,22 @@ export function SettingsPage() {
         <div className="flex items-center justify-between gap-4">
           <h3 className="text-base font-semibold text-slate-900 dark:text-white">AI Configuration Status</h3>
           <StatusText
-            label={aiStatus.mode === 'live' ? 'Server-side Gemini Active' : 'Demo Simulation Active'}
-            tone={aiStatus.mode === 'live' ? 'emerald' : 'amber'}
+            label={
+              aiStatusLoading
+                ? 'Checking backend...'
+                : aiStatus.mode === 'live'
+                ? 'Server-side Gemini Active'
+                : 'Demo Simulation Active'
+            }
+            tone={aiStatusLoading ? 'slate' : aiStatus.mode === 'live' ? 'emerald' : 'amber'}
           />
         </div>
         <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
           {aiStatus.message}
         </p>
         <p className="text-xs text-slate-500 dark:text-slate-500">
-          Model abstraction: <span className="font-mono">{aiStatus.model}</span> · Credentials are managed strictly server-side and are never stored in browser code or LocalStorage.
+          Model configuration: <span className="font-mono">{aiStatus.model}</span> · Auth required:{' '}
+          <span className="font-mono">{aiStatus.authRequired ? 'Yes (Bearer)' : 'No (dev/demo)'}</span> · Credentials stay strictly server-side and are never bundled into frontend code or LocalStorage.
         </p>
       </section>
 
@@ -322,6 +354,15 @@ export function SettingsPage() {
           )}
         </div>
       </section>
+
+      <ConfirmModal
+        open={Boolean(pendingImportJson)}
+        title="Import and replace workspace data?"
+        description="The selected JSON file will be validated against the strict compliance schema (dates, scores, enums, duplicate IDs, and linked references) before replacing your current LocalStorage workspace."
+        confirmLabel="Validate & import"
+        onCancel={() => setPendingImportJson(null)}
+        onConfirm={confirmImport}
+      />
 
       <ConfirmModal
         open={resetOpen}

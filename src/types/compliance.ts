@@ -17,6 +17,7 @@ export type EvidenceStatus =
   | 'Verified'
   | 'Pending Review'
   | 'Expiring Soon'
+  | 'Expired'
   | 'Missing';
 
 export type EvidenceReviewStatus = 'Approved' | 'Pending Review' | 'Rejected' | 'Expired';
@@ -139,6 +140,8 @@ export interface ReadinessPoint {
   month: string;
   score: number;
   evidenceCoverage: number;
+  periodKey?: string; // YYYY-MM for deduplicating real monthly snapshots
+  recordedAt?: string; // ISO timestamp for saved snapshot
 }
 
 export interface AppState {
@@ -165,6 +168,7 @@ export interface CopilotMessage {
 export interface AiBackendStatus {
   available: boolean;
   configured: boolean;
+  authRequired?: boolean;
   mode: 'live' | 'demo';
   model: string;
   message: string;

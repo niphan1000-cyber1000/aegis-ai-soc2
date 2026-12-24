@@ -27,23 +27,20 @@ export function OverviewPage() {
   const { state, metrics, openCopilot } = useCompliance();
 
   const categorySummaries = useMemo(
-    () => calculateCategorySummaries(state.controls, state.profile.applicableCategories),
-    [state.controls, state.profile.applicableCategories]
+    () =>
+      calculateCategorySummaries(
+        state.controls,
+        state.profile.applicableCategories,
+        state.evidence
+      ),
+    [state.controls, state.profile.applicableCategories, state.evidence]
   );
 
-  // Combine history with live current readiness point for real-time responsiveness
-  const trendData = useMemo(() => {
-    const base = state.readinessHistory.slice(0, -1);
-    const currentLabel = state.readinessHistory[state.readinessHistory.length - 1]?.month || 'Now';
-    return [
-      ...base,
-      {
-        month: currentLabel,
-        score: metrics.readinessScore,
-        evidenceCoverage: metrics.evidenceCoveragePercent,
-      },
-    ];
-  }, [state.readinessHistory, metrics.readinessScore, metrics.evidenceCoveragePercent]);
+  // Use real saved monthly snapshots from state.readinessHistory
+  const trendData = useMemo(
+    () => state.readinessHistory,
+    [state.readinessHistory]
+  );
 
   const categoryChartData = useMemo(
     () =>
@@ -122,8 +119,8 @@ export function OverviewPage() {
               {metrics.readinessScore}%
             </span>
           </div>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap truncate">
-            Internal estimate
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap truncate" title="Internal planning estimate only — not SOC 2 certification">
+            Internal planning est.
           </p>
         </div>
 
@@ -203,7 +200,7 @@ export function OverviewPage() {
             <div>
               <h3 className="text-base font-semibold text-slate-900 dark:text-white">Readiness Trend</h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                6-month internal readiness score vs verified evidence coverage
+                Saved monthly snapshots — internal estimate vs unexpired verified evidence (%)
               </p>
             </div>
             <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400">

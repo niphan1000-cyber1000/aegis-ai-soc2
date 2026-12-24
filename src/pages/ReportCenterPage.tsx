@@ -20,12 +20,17 @@ const REPORTS: Array<{ key: ReportKey; label: string; description: string }> = [
 ];
 
 export function ReportCenterPage() {
-  const { state, metrics, notify } = useCompliance();
+  const { state, effectiveControls, metrics, notify } = useCompliance();
   const [selected, setSelected] = useState<ReportKey>('readiness');
 
   const categorySummaries = useMemo(
-    () => calculateCategorySummaries(state.controls, state.profile.applicableCategories),
-    [state.controls, state.profile.applicableCategories]
+    () =>
+      calculateCategorySummaries(
+        state.controls,
+        state.profile.applicableCategories,
+        state.evidence
+      ),
+    [state.controls, state.profile.applicableCategories, state.evidence]
   );
 
   const reportPayload = useMemo(() => {
@@ -47,7 +52,7 @@ export function ReportCenterPage() {
       };
     }
     if (selected === 'gaps') {
-      const gapControls = state.controls.filter(
+      const gapControls = effectiveControls.filter(
         (c) =>
           state.profile.applicableCategories.includes(c.category) &&
           (c.implementationStatus !== 'Implemented' || c.evidenceStatus !== 'Verified')
@@ -107,7 +112,7 @@ export function ReportCenterPage() {
         ];
       }),
     };
-  }, [selected, categorySummaries, state.controls, state.evidence, state.risks, state.profile.applicableCategories]);
+  }, [selected, categorySummaries, effectiveControls, state.evidence, state.risks, state.profile.applicableCategories]);
 
   const handleExportCsv = () => {
     const csv = buildCsvDocument(reportPayload.headers, reportPayload.rows);
@@ -188,8 +193,8 @@ export function ReportCenterPage() {
             </p>
           </div>
           <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 print-text-muted sm:text-right">
-            <p>Readiness: {metrics.readinessScore}%</p>
-            <p>Evidence coverage: {metrics.evidenceCoveragePercent}%</p>
+            <p>Internal Estimate: {metrics.readinessScore}%</p>
+            <p>Verified evidence: {metrics.evidenceCoveragePercent}%</p>
             <p>Generated: {formatShortDate(new Date().toISOString().slice(0, 10))}</p>
           </div>
         </div>

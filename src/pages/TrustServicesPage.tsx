@@ -24,8 +24,13 @@ export function TrustServicesPage() {
   const navigate = useNavigate();
 
   const summaries = useMemo(
-    () => calculateCategorySummaries(state.controls, state.profile.applicableCategories),
-    [state.controls, state.profile.applicableCategories]
+    () =>
+      calculateCategorySummaries(
+        state.controls,
+        state.profile.applicableCategories,
+        state.evidence
+      ),
+    [state.controls, state.profile.applicableCategories, state.evidence]
   );
 
   const toggleCategory = (category: TrustCategory) => {
@@ -104,7 +109,7 @@ export function TrustServicesPage() {
               <div className="mt-5 space-y-3">
                 <div>
                   <div className="flex items-center justify-between text-xs mb-1.5">
-                    <span className="text-slate-500 dark:text-slate-400">Readiness Progress</span>
+                    <span className="text-slate-500 dark:text-slate-400">Readiness Estimate (Internal)</span>
                     <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-white">
                       {item.readinessPercent}%
                     </span>

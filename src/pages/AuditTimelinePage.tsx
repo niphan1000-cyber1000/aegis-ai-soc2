@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, Edit3, X, AlertCircle } from 'lucide-react';
 import { useCompliance } from '../context/ComplianceContext';
 import type { AuditTask, TaskStatus } from '../types/compliance';
-import { daysUntil, formatShortDate, generateId, isTaskOverdue } from '../utils/compliance';
+import { daysUntil, formatShortDate, generateId, isTaskOverdue, isValidIsoDate } from '../utils/compliance';
 import { StatusText, getTaskTone } from '../components/StatusText';
 import { ConfirmModal } from '../components/ConfirmModal';
 
@@ -31,6 +31,15 @@ export function AuditTimelinePage() {
     status: 'Not Started',
     description: '',
   });
+
+  useEffect(() => {
+    if (!formOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFormOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [formOpen]);
 
   const phaseSummary = useMemo(() => {
     return PHASES.map((phase) => {
@@ -77,6 +86,10 @@ export function AuditTimelinePage() {
     }
     if (!form.owner.trim()) {
       setFormError('Task owner is required.');
+      return;
+    }
+    if (!isValidIsoDate(form.dueDate)) {
+      setFormError('Due date must be a valid YYYY-MM-DD date.');
       return;
     }
 
