@@ -1,6 +1,11 @@
 import type { AppState, PolicyDraft, PolicyKey } from '../types/compliance';
 
-export const DEFAULT_ORG_AVATAR = '/src/assets/images/ciso_avatar_profile_1798075220852.jpg';
+const BASE_URL =
+  typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
+    ? import.meta.env.BASE_URL
+    : '/';
+
+export const DEFAULT_ORG_AVATAR = `${BASE_URL}src/assets/images/ciso_avatar_profile_1798075220852.jpg`;
 
 export const POLICY_META: Record<PolicyKey, { title: string; summary: string; criteria: string }> = {
   'information-security': {
