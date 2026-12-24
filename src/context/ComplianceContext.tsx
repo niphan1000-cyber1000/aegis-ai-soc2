@@ -1,0 +1,487 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type {
+  ActivityEvent,
+  AiBackendStatus,
+  AppState,
+  AuditTask,
+  Control,
+  CopilotMessage,
+  EvidenceItem,
+  GapFinding,
+  OrgProfile,
+  PolicyDraft,
+  PolicyKey,
+  RiskItem,
+  ThemeMode,
+} from '../types/compliance';
+import { createInitialState } from '../data/seedData';
+import { calculateDashboardMetrics, generateId } from '../utils/compliance';
+import { fetchAiStatus } from '../services/aiService';
+
+const STORAGE_KEY = 'aegis_ai_soc2_demo_state_v1';
+
+interface ToastMessage {
+  id: string;
+  text: string;
+  tone: 'success' | 'error' | 'info';
+}
+
+interface ComplianceContextValue {
+  state: AppState;
+  metrics: ReturnType<typeof calculateDashboardMetrics>;
+  aiStatus: AiBackendStatus;
+  copilotOpen: boolean;
+  copilotSeedPrompt: string;
+  copilotMessages: CopilotMessage[];
+  setCopilotMessages: React.Dispatch<React.SetStateAction<CopilotMessage[]>>;
+  openCopilot: (seedPrompt?: string) => void;
+  closeCopilot: () => void;
+  clearCopilotSeed: () => void;
+  notify: (text: string, tone?: ToastMessage['tone']) => void;
+  toasts: ToastMessage[];
+  dismissToast: (id: string) => void;
+  setTheme: (theme: ThemeMode) => void;
+  updateProfile: (patch: Partial<OrgProfile>) => void;
+  addControl: (control: Control) => void;
+  updateControl: (id: string, patch: Partial<Control>) => void;
+  deleteControl: (id: string) => void;
+  addEvidence: (item: EvidenceItem) => void;
+  updateEvidence: (id: string, patch: Partial<EvidenceItem>) => void;
+  deleteEvidence: (id: string) => void;
+  addRisk: (item: RiskItem) => void;
+  updateRisk: (id: string, patch: Partial<RiskItem>) => void;
+  deleteRisk: (id: string) => void;
+  addTask: (item: AuditTask) => void;
+  updateTask: (id: string, patch: Partial<AuditTask>) => void;
+  deleteTask: (id: string) => void;
+  replaceGapFindings: (findings: GapFinding[], append?: boolean) => void;
+  updateGapStatus: (id: string, status: GapFinding['status']) => void;
+  updatePolicy: (key: PolicyKey, patch: Partial<PolicyDraft>) => void;
+  importDemoState: (rawJson: string) => { ok: boolean; message: string };
+  resetDemoData: () => void;
+}
+
+function isValidAppState(candidate: unknown): candidate is AppState {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const obj = candidate as Partial<AppState>;
+  return (
+    Boolean(obj.profile && typeof obj.profile.name === 'string') &&
+    Array.isArray(obj.controls) &&
+    Array.isArray(obj.evidence) &&
+    Array.isArray(obj.risks) &&
+    Array.isArray(obj.tasks) &&
+    Array.isArray(obj.gaps) &&
+    Boolean(obj.policies && typeof obj.policies === 'object') &&
+    Array.isArray(obj.activity) &&
+    Array.isArray(obj.readinessHistory)
+  );
+}
+
+function loadInitialState(): AppState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return createInitialState();
+    const parsed = JSON.parse(raw) as unknown;
+    if (isValidAppState(parsed)) return parsed;
+    return createInitialState();
+  } catch {
+    return createInitialState();
+  }
+}
+
+const ComplianceContext = createContext<ComplianceContextValue | null>(null);
+
+export function ComplianceProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState<AppState>(() => loadInitialState());
+  const [aiStatus, setAiStatus] = useState<AiBackendStatus>({
+    available: false,
+    configured: false,
+    mode: 'demo',
+    model: 'Checking...',
+    message: 'Checking AI backend availability.',
+  });
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  const [copilotSeedPrompt, setCopilotSeedPrompt] = useState('');
+  const [copilotMessages, setCopilotMessages] = useState<CopilotMessage[]>([
+    {
+      id: 'MSG-WELCOME',
+      role: 'assistant',
+      content:
+        'Welcome to Aegis Copilot. Ask about your open control gaps, expiring evidence, risk priorities, SOC 2 concepts, or draft policy templates.\n\n*Guidance here supports internal readiness planning only and does not represent certification or audit approval.*',
+      timestamp: new Date().toISOString(),
+    },
+  ]);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  // Persist demo state safely in localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Ignore quota errors in restricted browser contexts
+    }
+  }, [state]);
+
+  // Sync Tailwind v4 dark class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (state.theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [state.theme]);
+
+  // Probe server AI availability once on boot
+  useEffect(() => {
+    let active = true;
+    fetchAiStatus().then((status) => {
+      if (active) setAiStatus(status);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const notify = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
+    const id = generateId('TST');
+    setToasts((prev) => [...prev.slice(-3), { id, text, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3800);
+  }, []);
+
+  const appendActivity = useCallback(
+    (
+      prev: AppState,
+      action: string,
+      target: string,
+      area: ActivityEvent['area'],
+      actor?: string
+    ): ActivityEvent[] => {
+      const entry: ActivityEvent = {
+        id: generateId('ACT'),
+        timestamp: new Date().toISOString(),
+        actor: actor || prev.profile.securityLead || 'Security Lead',
+        action,
+        target,
+        area,
+      };
+      return [entry, ...prev.activity].slice(0, 20);
+    },
+    []
+  );
+
+  const metrics = useMemo(
+    () =>
+      calculateDashboardMetrics(
+        state.profile,
+        state.controls,
+        state.evidence,
+        state.risks,
+        state.tasks
+      ),
+    [state.profile, state.controls, state.evidence, state.risks, state.tasks]
+  );
+
+  const openCopilot = useCallback((seedPrompt?: string) => {
+    if (seedPrompt) setCopilotSeedPrompt(seedPrompt);
+    setCopilotOpen(true);
+  }, []);
+
+  const closeCopilot = useCallback(() => setCopilotOpen(false), []);
+  const clearCopilotSeed = useCallback(() => setCopilotSeedPrompt(''), []);
+
+  const setTheme = useCallback((theme: ThemeMode) => {
+    setState((prev) => ({ ...prev, theme }));
+  }, []);
+
+  const updateProfile = useCallback(
+    (patch: Partial<OrgProfile>) => {
+      setState((prev) => ({
+        ...prev,
+        profile: { ...prev.profile, ...patch },
+        activity: appendActivity(prev, 'updated organization profile', patch.name || prev.profile.name, 'Settings'),
+      }));
+      notify('Organization settings saved.', 'success');
+    },
+    [appendActivity, notify]
+  );
+
+  const addControl = useCallback(
+    (control: Control) => {
+      setState((prev) => ({
+        ...prev,
+        controls: [control, ...prev.controls],
+        activity: appendActivity(prev, 'added control', `${control.id} ${control.name}`, 'Controls'),
+      }));
+      notify(`Control ${control.id} added.`, 'success');
+    },
+    [appendActivity, notify]
+  );
+
+  const updateControl = useCallback(
+    (id: string, patch: Partial<Control>) => {
+      setState((prev) => ({
+        ...prev,
+        controls: prev.controls.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+        activity: appendActivity(prev, 'updated control', id, 'Controls'),
+      }));
+      notify(`Control ${id} updated.`, 'success');
+    },
+    [appendActivity, notify]
+  );
+
+  const deleteControl = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        controls: prev.controls.filter((c) => c.id !== id),
+        activity: appendActivity(prev, 'deleted control', id, 'Controls'),
+      }));
+      notify(`Control ${id} removed.`, 'info');
+    },
+    [appendActivity, notify]
+  );
+
+  const addEvidence = useCallback(
+    (item: EvidenceItem) => {
+      setState((prev) => ({
+        ...prev,
+        evidence: [item, ...prev.evidence],
+        activity: appendActivity(prev, 'logged evidence metadata', item.title, 'Evidence'),
+      }));
+      notify(`Evidence ${item.id} added.`, 'success');
+    },
+    [appendActivity, notify]
+  );
+
+  const updateEvidence = useCallback(
+    (id: string, patch: Partial<EvidenceItem>) => {
+      setState((prev) => ({
+        ...prev,
+        evidence: prev.evidence.map((e) => (e.id === id ? { ...e, ...patch } : e)),
+        activity: appendActivity(prev, 'updated evidence status', id, 'Evidence'),
+      }));
+      notify(`Evidence ${id} updated.`, 'success');
+    },
+    [appendActivity, notify]
+  );
+
+  const deleteEvidence = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        evidence: prev.evidence.filter((e) => e.id !== id),
+        activity: appendActivity(prev, 'deleted evidence record', id, 'Evidence'),
+      }));
+      notify(`Evidence ${id} deleted.`, 'info');
+    },
+    [appendActivity, notify]
+  );
+
+  const addRisk = useCallback(
+    (item: RiskItem) => {
+      setState((prev) => ({
+        ...prev,
+        risks: [item, ...prev.risks],
+        activity: appendActivity(prev, 'logged risk item', `${item.id} ${item.title}`, 'Risks'),
+      }));
+      notify(`Risk ${item.id} added.`, 'success');
+    },
+    [appendActivity, notify]
+  );
+
+  const updateRisk = useCallback(
+    (id: string, patch: Partial<RiskItem>) => {
+      setState((prev) => ({
+        ...prev,
+        risks: prev.risks.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+        activity: appendActivity(prev, 'updated risk item', id, 'Risks'),
+      }));
+      notify(`Risk ${id} updated.`, 'success');
+    },
+    [appendActivity, notify]
+  );
+
+  const deleteRisk = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        risks: prev.risks.filter((r) => r.id !== id),
+        activity: appendActivity(prev, 'deleted risk item', id, 'Risks'),
+      }));
+      notify(`Risk ${id} deleted.`, 'info');
+    },
+    [appendActivity, notify]
+  );
+
+  const addTask = useCallback(
+    (item: AuditTask) => {
+      setState((prev) => ({
+        ...prev,
+        tasks: [...prev.tasks, item].sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+        activity: appendActivity(prev, 'scheduled audit task', item.title, 'Timeline'),
+      }));
+      notify(`Task "${item.title}" added.`, 'success');
+    },
+    [appendActivity, notify]
+  );
+
+  const updateTask = useCallback(
+    (id: string, patch: Partial<AuditTask>) => {
+      setState((prev) => ({
+        ...prev,
+        tasks: prev.tasks
+          .map((t) => (t.id === id ? { ...t, ...patch } : t))
+          .sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+        activity: appendActivity(prev, 'updated audit task', id, 'Timeline'),
+      }));
+      notify('Audit task updated.', 'success');
+    },
+    [appendActivity, notify]
+  );
+
+  const deleteTask = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        tasks: prev.tasks.filter((t) => t.id !== id),
+        activity: appendActivity(prev, 'removed audit task', id, 'Timeline'),
+      }));
+      notify('Audit task removed.', 'info');
+    },
+    [appendActivity, notify]
+  );
+
+  const replaceGapFindings = useCallback(
+    (findings: GapFinding[], append = false) => {
+      setState((prev) => ({
+        ...prev,
+        gaps: append ? [...findings, ...prev.gaps] : findings,
+        activity: appendActivity(
+          prev,
+          `generated ${findings.length} draft gap finding(s)`,
+          'AI Gap Analysis',
+          'AI Analysis',
+          findings[0]?.source === 'Live Gemini' ? 'Gemini AI' : 'Aegis Simulation'
+        ),
+      }));
+    },
+    [appendActivity]
+  );
+
+  const updateGapStatus = useCallback(
+    (id: string, status: GapFinding['status']) => {
+      setState((prev) => ({
+        ...prev,
+        gaps: prev.gaps.map((g) => (g.id === id ? { ...g, status } : g)),
+        activity: appendActivity(prev, `marked gap ${status.toLowerCase()}`, id, 'AI Analysis'),
+      }));
+    },
+    [appendActivity]
+  );
+
+  const updatePolicy = useCallback(
+    (key: PolicyKey, patch: Partial<PolicyDraft>) => {
+      setState((prev) => ({
+        ...prev,
+        policies: {
+          ...prev.policies,
+          [key]: {
+            ...prev.policies[key],
+            ...patch,
+            lastUpdated: new Date().toISOString().slice(0, 10),
+          },
+        },
+        activity: appendActivity(
+          prev,
+          'saved policy draft',
+          prev.policies[key]?.title || key,
+          'Policies'
+        ),
+      }));
+    },
+    [appendActivity]
+  );
+
+  const importDemoState = useCallback(
+    (rawJson: string): { ok: boolean; message: string } => {
+      if (rawJson.length > 500_000) {
+        return { ok: false, message: 'Import file exceeds 500 KB limit.' };
+      }
+      try {
+        const parsed = JSON.parse(rawJson) as unknown;
+        if (!isValidAppState(parsed)) {
+          return { ok: false, message: 'Invalid backup schema. Required collections are missing.' };
+        }
+        setState(parsed);
+        notify('Workspace demonstration data imported.', 'success');
+        return { ok: true, message: 'Imported successfully.' };
+      } catch {
+        return { ok: false, message: 'File could not be parsed as valid JSON.' };
+      }
+    },
+    [notify]
+  );
+
+  const resetDemoData = useCallback(() => {
+    const fresh = createInitialState();
+    setState(fresh);
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    notify('Demo dataset restored to initial baseline.', 'info');
+  }, [notify]);
+
+  const value: ComplianceContextValue = {
+    state,
+    metrics,
+    aiStatus,
+    copilotOpen,
+    copilotSeedPrompt,
+    copilotMessages,
+    setCopilotMessages,
+    openCopilot,
+    closeCopilot,
+    clearCopilotSeed,
+    notify,
+    toasts,
+    dismissToast,
+    setTheme,
+    updateProfile,
+    addControl,
+    updateControl,
+    deleteControl,
+    addEvidence,
+    updateEvidence,
+    deleteEvidence,
+    addRisk,
+    updateRisk,
+    deleteRisk,
+    addTask,
+    updateTask,
+    deleteTask,
+    replaceGapFindings,
+    updateGapStatus,
+    updatePolicy,
+    importDemoState,
+    resetDemoData,
+  };
+
+  return <ComplianceContext.Provider value={value}>{children}</ComplianceContext.Provider>;
+}
+
+export function useCompliance(): ComplianceContextValue {
+  const ctx = useContext(ComplianceContext);
+  if (!ctx) {
+    throw new Error('useCompliance must be used within ComplianceProvider');
+  }
+  return ctx;
+}

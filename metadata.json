@@ -1,0 +1,6 @@
+{
+  "name": "Aegis AI — SOC 2 Command Center",
+  "description": "AI-assisted SOC 2 readiness and compliance management platform for IT, Security, Cloud Infrastructure, GRC teams, and internal auditors.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
