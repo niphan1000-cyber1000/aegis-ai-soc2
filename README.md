@@ -11,7 +11,7 @@ An enterprise-style SOC 2 readiness planning and compliance workspace built for 
 |  Static Frontend (React 19 SPA)  | -----------------------------> |  Optional Backend (server.ts)     |
 |  GitHub Pages (/aegis-ai-soc2/)  |   VITE_API_BASE_URL + Bearer   |  Node / Express / Cloud Run       |
 |  HashRouter + Tailwind CSS v4    | <----------------------------- |  CORS Allowlist + Rate Limiting   |
-|  Browser localStorage Workspace  |      Structured JSON / MD      |  Auth/RBAC + Timeouts + Validation|
+|  Browser localStorage Workspace  |      Structured JSON / MD      |  Auth + Timeouts     + Validation|
 +----------------------------------+                                +-----------------+-----------------+
                 |                                                                     |
                 | No backend / unconfigured                                           | @google/genai
@@ -25,7 +25,7 @@ An enterprise-style SOC 2 readiness planning and compliance workspace built for 
 
 - **Frontend (`src/`):** React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide React, Recharts, and `react-router-dom` `HashRouter` for zero-404 routing under GitHub Pages subpaths.
 - **Persistence:** Client-side `localStorage` with complete runtime schema validation on import/load, automatic Controls-to-Evidence synchronization, and real monthly readiness snapshots.
-- **Backend (`server.ts`):** Express API implementing `/api/ai/status`, `/api/ai/copilot`, `/api/ai/gap-analysis`, and `/api/ai/policy-draft`. Enforces server-side API keys, configurable model selection, CORS allowlisting, optional Bearer auth + role checks, sliding-window rate limiting, request timeouts, strict input validation, and safe error handling.
+- **Backend (`server.ts`):** Express API implementing `/api/ai/status`, `/api/ai/copilot`, `/api/ai/gap-analysis`, and `/api/ai/policy-draft`. Enforces server-side API keys, configurable model selection, CORS allowlisting, optional Bearer auth, sliding-window rate limiting, request timeouts, strict input validation, and safe error handling.
 
 ## Core Modules
 
@@ -80,7 +80,7 @@ Each in-scope control receives a weighted score:
 
 ### 3. Readiness Trend Snapshots
 
-The Overview chart plots real saved monthly snapshots (`YYYY-MM` `periodKey`, retaining up to 12 months). Updating controls, evidence, scope, or importing backups updates the current month's snapshot automatically without fabricating historical improvements.
+The demo workspace starts with sample history, which the Overview chart labels as sample data. The chart also plots saved monthly snapshots (`YYYY-MM` `periodKey`, retaining up to 12 months). Updating controls, evidence, scope, or importing backups updates the current month's snapshot automatically without fabricating historical improvements.
 
 ## Environment Variables
 
@@ -93,7 +93,6 @@ Copy `.env.example` to `.env` for local development. Never commit `.env` or plac
 | `GEMINI_API_KEY` | *(empty)* | Google Gemini API key. Leave empty to stay in Demo Simulation mode. |
 | `GEMINI_MODEL` | `gemini-helium` | Gemini model alias used by `ai.interactions.create`. |
 | `AI_API_TOKEN` | *(empty)* | Bearer token required for live `POST /api/ai/*` endpoints. Required in production unless `ALLOW_UNAUTHENTICATED_AI="true"`. |
-| `AI_ALLOWED_ROLES` | *(empty)* | Optional comma-separated role allowlist checked against `X-User-Role` header (e.g., `admin,security_lead,grc_analyst`). |
 | `ALLOW_UNAUTHENTICATED_AI` | `false` | Set to `true` only for isolated private internal deployments without `AI_API_TOKEN`. |
 | `ALLOWED_ORIGINS` | *(empty)* | Comma-separated CORS origin allowlist (e.g., `https://your-username.github.io`). Wildcard `*` is rejected. |
 | `AI_RATE_LIMIT_MAX` | `20` | Max AI requests per client/IP per window. |
@@ -134,7 +133,7 @@ npm run dev   # Express + Vite middleware on http://localhost:3000
 
 If you want Live Gemini AI on your GitHub Pages deployment, deploy `server.ts` separately (for example, Cloud Run, Render, Fly.io, or a Node 22 VM):
 
-- Run with `NODE_ENV=production` and `npm start` (`node server.ts`).
+- Run `npm run build`, then `npm start` (`node server.ts`). The server runs in production mode unless started with `npm run dev`. Enter `AI_API_TOKEN` under **Settings → AI Configuration Status**; it is kept in memory only and must be re-entered after a reload.
 - Set `GEMINI_API_KEY`, `GEMINI_MODEL`, `AI_API_TOKEN`, and `ALLOWED_ORIGINS` (set to your exact GitHub Pages origin, e.g. `https://<username>.github.io`, **without** a trailing slash or subpath).
 - Set `TRUST_PROXY=true` when behind a reverse proxy/load balancer.
 - Use HTTPS exclusively and verify `/api/ai/status` returns `{ "configured": true, "authRequired": true }`.

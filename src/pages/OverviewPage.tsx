@@ -21,7 +21,10 @@ import {
   getEvidenceExpirationState,
   isTaskOverdue,
 } from '../utils/compliance';
+import { createInitialState } from '../data/seedData';
 import { StatusText, getEvidenceTone, getSeverityTone } from '../components/StatusText';
+
+const SAMPLE_TIMESTAMPS = new Set(createInitialState().readinessHistory.map((p) => p.recordedAt));
 
 export function OverviewPage() {
   const { state, metrics, openCopilot } = useCompliance();
@@ -41,6 +44,9 @@ export function OverviewPage() {
     () => state.readinessHistory,
     [state.readinessHistory]
   );
+
+  // Seeded points keep their fixed timestamps; a saved snapshot always gets a new one.
+  const sampleMonths = trendData.filter((p) => SAMPLE_TIMESTAMPS.has(p.recordedAt)).map((p) => p.month);
 
   const categoryChartData = useMemo(
     () =>
@@ -133,7 +139,8 @@ export function OverviewPage() {
             {metrics.totalControls}
           </span>
           <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap truncate">
-            {state.profile.applicableCategories.length} in scope
+            {state.profile.applicableCategories.length}{' '}
+            {state.profile.applicableCategories.length === 1 ? 'category' : 'categories'} in scope
           </p>
         </Link>
 
@@ -187,7 +194,7 @@ export function OverviewPage() {
             {metrics.criticalGaps}
           </span>
           <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums whitespace-nowrap truncate">
-            {metrics.overdueTasks} overdue
+            {metrics.overdueTasks} overdue {metrics.overdueTasks === 1 ? 'task' : 'tasks'}
           </p>
         </Link>
       </section>
@@ -200,7 +207,13 @@ export function OverviewPage() {
             <div>
               <h3 className="text-base font-semibold text-slate-900 dark:text-white">Readiness Trend</h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Saved monthly snapshots — internal estimate vs unexpired verified evidence (%)
+                Monthly internal estimate vs unexpired verified evidence (%)
+                {sampleMonths.length > 0 &&
+                  `. ${
+                    sampleMonths.length === 1
+                      ? `${sampleMonths[0]} is`
+                      : `${sampleMonths[0]} to ${sampleMonths[sampleMonths.length - 1]} are`
+                  } sample data.`}
               </p>
             </div>
             <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400">

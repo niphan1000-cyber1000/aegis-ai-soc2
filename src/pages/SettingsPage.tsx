@@ -5,6 +5,7 @@ import type { TrustCategory } from '../types/compliance';
 import { TRUST_CATEGORIES, isValidIsoDate } from '../utils/compliance';
 import { StatusText } from '../components/StatusText';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { setSessionAuthToken } from '../services/aiService';
 
 export function SettingsPage() {
   const {
@@ -30,6 +31,7 @@ export function SettingsPage() {
   const [applicableCategories, setApplicableCategories] = useState<TrustCategory[]>(
     state.profile.applicableCategories
   );
+  const [tokenInput, setTokenInput] = useState('');
   const [resetOpen, setResetOpen] = useState(false);
   const [pendingImportJson, setPendingImportJson] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
@@ -286,8 +288,40 @@ export function SettingsPage() {
         </p>
         <p className="text-xs text-slate-500 dark:text-slate-500">
           Model configuration: <span className="font-mono">{aiStatus.model}</span> · Auth required:{' '}
-          <span className="font-mono">{aiStatus.authRequired ? 'Yes (Bearer)' : 'No (dev/demo)'}</span> · Credentials stay strictly server-side and are never bundled into frontend code or LocalStorage.
+          <span className="font-mono">{aiStatus.authRequired ? 'Yes (Bearer)' : 'No (dev/demo)'}</span> · The Gemini API key stays on the server. An access token entered here is kept in memory only, until you reload the page.
         </p>
+        {aiStatus.authRequired && (
+          <form
+            className="flex flex-col sm:flex-row sm:items-end gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setSessionAuthToken(tokenInput);
+              notify(
+                tokenInput.trim()
+                  ? 'Access token set for this session. It is checked on your next AI request.'
+                  : 'Access token cleared.',
+                'info'
+              );
+            }}
+          >
+            <label className="flex-1 text-xs font-medium text-slate-600 dark:text-slate-400">
+              AI access token
+              <input
+                type="password"
+                autoComplete="off"
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-200 dark:border-[#24324a] bg-white dark:bg-[#0b111e] px-3 py-2 text-xs text-slate-900 dark:text-white"
+              />
+            </label>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-lg text-xs font-medium bg-slate-900 dark:bg-cyan-600 text-white"
+            >
+              Use token
+            </button>
+          </form>
+        )}
       </section>
 
       {/* Appearance & Demo Data Controls */}

@@ -9,7 +9,8 @@ import { GoogleGenAI } from '@google/genai';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
-const IS_PROD = process.env.NODE_ENV === 'production';
+// Fail closed: production unless development mode is requested explicitly (`npm run dev`).
+const IS_PROD = !(process.argv.includes('--dev') || process.env.NODE_ENV === 'development');
 
 // Configurable Gemini model name (no hardcoded model requirement in deployments)
 const MODEL_NAME = process.env.GEMINI_MODEL?.trim() || 'gemini-helium';
@@ -26,12 +27,6 @@ const RATE_LIMIT_MAX = Math.max(1, Number(process.env.AI_RATE_LIMIT_MAX) || 20);
 const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
 const aiApiToken = process.env.AI_API_TOKEN?.trim() || '';
 const allowUnauthenticatedInProd = process.env.ALLOW_UNAUTHENTICATED_AI === 'true';
-const allowedRoles = new Set(
-  (process.env.AI_ALLOWED_ROLES || '')
-    .split(',')
-    .map((r) => r.trim().toLowerCase())
-    .filter(Boolean)
-);
 
 const configuredOrigins = new Set(
   [process.env.APP_URL || '', ...(process.env.ALLOWED_ORIGINS || '').split(',')]
@@ -233,17 +228,6 @@ function requireAiAuth(req: Request, res: Response, next: NextFunction): void {
     return;
   }
 
-  if (allowedRoles.size > 0) {
-    const roleHeader = String(req.headers['x-user-role'] || '').trim().toLowerCase();
-    if (!roleHeader || !allowedRoles.has(roleHeader)) {
-      res.status(403).json({
-        code: 'FORBIDDEN',
-        error: 'You do not have authorization to invoke live AI analysis endpoints.',
-      });
-      return;
-    }
-  }
-
   next();
 }
 
@@ -285,7 +269,7 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
       res.setHeader('Access-Control-Allow-Origin', normalizedOrigin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-User-Role');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
       res.setHeader('Access-Control-Max-Age', '600');
     } else if (req.method === 'OPTIONS') {
       res.status(403).json({ code: 'CORS_DENIED', error: 'Origin is not permitted.' });
@@ -551,6 +535,8 @@ async function startServer(): Promise<void> {
       app.get('*', (_req, res) => {
         res.sendFile(path.join(distDir, 'index.html'));
       });
+    } else {
+      console.warn('No dist/ folder found. Run `npm run build` to serve the web app.');
     }
   }
 
