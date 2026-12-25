@@ -19,6 +19,7 @@ import {
   Sun,
   Moon,
   Shield,
+  Siren,
 } from 'lucide-react';
 import { useCompliance } from '../context/ComplianceContext';
 import { DEFAULT_ORG_AVATAR } from '../data/seedData';
@@ -34,6 +35,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/trust-services', label: 'Trust Services', icon: ShieldCheck },
   { to: '/controls', label: 'Control Library', icon: Library },
   { to: '/evidence', label: 'Evidence Vault', icon: FolderLock },
+  { to: '/incidents', label: 'Incidents & RCA', icon: Siren },
   { to: '/gap-analysis', label: 'AI Gap Analysis', icon: ScanSearch },
   { to: '/risks', label: 'Risk Register', icon: AlertTriangle },
   { to: '/policies', label: 'Policy Generator', icon: FileText },
@@ -47,6 +49,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/trust-services': 'Trust Services',
   '/controls': 'Control Library',
   '/evidence': 'Evidence Vault',
+  '/incidents': 'Incidents & RCA',
   '/gap-analysis': 'AI Gap Analysis',
   '/risks': 'Risk Register',
   '/policies': 'Policy Generator',
@@ -62,7 +65,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [avatarError, setAvatarError] = useState(false);
   const location = useLocation();
 
-  const currentPageTitle = ROUTE_TITLES[location.pathname] || 'Command Center';
+  const currentPageTitle = location.pathname.startsWith('/incidents/')
+    ? 'Root Cause Analysis'
+    : ROUTE_TITLES[location.pathname] || 'Command Center';
 
   useEffect(() => {
     setMobileOpen(false);

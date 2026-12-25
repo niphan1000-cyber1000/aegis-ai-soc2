@@ -11,7 +11,7 @@ An enterprise-style SOC 2 readiness planning and compliance workspace built for 
 |  Static Frontend (React 19 SPA)  | -----------------------------> |  Optional Backend (server.ts)     |
 |  GitHub Pages (/aegis-ai-soc2/)  |   VITE_API_BASE_URL + Bearer   |  Node / Express / Cloud Run       |
 |  HashRouter + Tailwind CSS v4    | <----------------------------- |  CORS Allowlist + Rate Limiting   |
-|  Browser localStorage Workspace  |      Structured JSON / MD      |  Auth + Timeouts     + Validation|
+|  Browser localStorage Workspace  |      Structured JSON / MD      |  Auth/RBAC + Timeouts + Validation|
 +----------------------------------+                                +-----------------+-----------------+
                 |                                                                     |
                 | No backend / unconfigured                                           | @google/genai
@@ -25,7 +25,7 @@ An enterprise-style SOC 2 readiness planning and compliance workspace built for 
 
 - **Frontend (`src/`):** React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide React, Recharts, and `react-router-dom` `HashRouter` for zero-404 routing under GitHub Pages subpaths.
 - **Persistence:** Client-side `localStorage` with complete runtime schema validation on import/load, automatic Controls-to-Evidence synchronization, and real monthly readiness snapshots.
-- **Backend (`server.ts`):** Express API implementing `/api/ai/status`, `/api/ai/copilot`, `/api/ai/gap-analysis`, and `/api/ai/policy-draft`. Enforces server-side API keys, configurable model selection, CORS allowlisting, optional Bearer auth, sliding-window rate limiting, request timeouts, strict input validation, and safe error handling.
+- **Backend (`server.ts`):** Express API implementing `/api/ai/status`, `/api/ai/copilot`, `/api/ai/gap-analysis`, `/api/ai/policy-draft`, and `/api/rca/generate`. Enforces server-side API keys, configurable model selection, CORS allowlisting, optional Bearer auth + role checks, sliding-window rate limiting, request timeouts, strict input validation, and safe error handling.
 
 ## Core Modules
 
@@ -33,12 +33,38 @@ An enterprise-style SOC 2 readiness planning and compliance workspace built for 
 2. **Trust Services:** Progress, ownership, verified evidence coverage, and gap summaries across Security (`CC`), Availability (`A`), Processing Integrity (`PI`), Confidentiality (`C`), and Privacy (`P`).
 3. **Control Library:** Searchable/filterable control inventory with CRUD, duplicate ID prevention, live derived evidence status (read-only), linked evidence inspector, and cascading cleanup confirmation on deletion.
 4. **Evidence Vault:** Metadata inventory with multi-control checkbox linking, full edit modal, collection/expiration date validation, 30-day expiry warnings, automatic exclusion of expired items from verified coverage, and review status tracking.
-5. **AI Gap Analysis:** Analyzes sanitized workspace control/risk metadata (no evidence file names, sizes, or notes) to generate draft findings requiring human approval, with confirmation prompts before discarding or replacing findings.
-6. **Risk Register:** Likelihood × Impact (`1–25`) scoring, interactive 5×5 heatmap filtering, optional control linkage, and full CRUD.
-7. **Policy Generator:** Editable draft templates for 6 core SOC 2 policies (`Information Security`, `Access Control`, `Incident Response`, `Change Management`, `Vendor Management`, `Backup & DR`) with copy and Markdown/print export.
-8. **Audit Timeline:** Milestones, owners, phase tracking, overdue indicators, and full CRUD with ISO date validation.
-9. **Report Center:** Live preview and export for Readiness Summary, Control Gap, Evidence Coverage, and Risk Register reports as RFC 4180 CSV (formula-injection protected) or print-friendly view.
-10. **Settings & Aegis Copilot:** Organization profile, audit target date, Trust Services scoping, Dark/Light theme, schema-validated JSON backup/import (with confirmation modal), Demo Reset, AI backend status indicator, and slide-over **Aegis Copilot**.
+5. **Incidents & RCA (`#/incidents`, `#/incidents/:id/rca`):** Security incident register mapped to SOC 2 controls with versioned (`schemaVersion: 1`) Root Cause Analysis reports — Summary & Hypothesis, Evidence Timeline, 5 Whys & Contributing Factors, verifiable Action Items tracker, `Gemini AI` vs `Demo Simulation` badge, and Copy/Download `.md` export.
+6. **AI Gap Analysis:** Analyzes sanitized workspace control/risk metadata (no evidence file names, sizes, or notes) to generate draft findings requiring human approval, with confirmation prompts before discarding or replacing findings.
+7. **Risk Register:** Likelihood × Impact (`1–25`) scoring, interactive 5×5 heatmap filtering, optional control linkage, and full CRUD.
+8. **Policy Generator:** Editable draft templates for 6 core SOC 2 policies (`Information Security`, `Access Control`, `Incident Response`, `Change Management`, `Vendor Management`, `Backup & DR`) with copy and Markdown/print export.
+9. **Audit Timeline:** Milestones, owners, phase tracking, overdue indicators, and full CRUD with ISO date validation.
+10. **Report Center:** Live preview and export for Readiness Summary, Control Gap, Evidence Coverage, and Risk Register reports as RFC 4180 CSV (formula-injection protected) or print-friendly view.
+11. **Settings & Aegis Copilot:** Organization profile, audit target date, Trust Services scoping, Dark/Light theme, schema-validated JSON backup/import (with confirmation modal), Demo Reset, AI backend status indicator, and slide-over **Aegis Copilot**.
+
+## Incident Response RCA Architecture & Security Boundaries
+
+```text
+Incident Record (#/incidents/:id/rca)
+   |
+   v
+sanitizeIncidentForRca()  -- strips API keys, Bearer/JWT tokens, private keys,
+   |                         key=value secrets, query secrets, emails, IPv4, phones, rawPayload
+   v
+Dual-Mode Dispatch (src/services/rcaService.ts)
+   |-- Backend configured & reachable --> POST /api/rca/generate (CORS, auth/RBAC, rate limit, timeout)
+   |                                        --> @google/genai (strict JSON schema, store: false)
+   |                                        --> returns validated { report, markdown, source: 'Live Gemini', model }
+   |-- Static GitHub Pages (404 HTML / network miss) or 503 AI_NOT_CONFIGURED
+   |                                  --> local Demo Simulation (clearly labeled amber badge)
+   |-- HTTP 401/403/429/500/502/504   --> surfaced transparently (never masked as Demo Simulation)
+   v
+Dedicated localStorage Store: aegis_ai_rca_store_v1 (schemaVersion: 1)
+   (Isolated from aegis_ai_soc2_demo_state_v1; safe JSON/quota/version recovery)
+```
+
+- **Storage isolation:** Incidents and RCA reports live exclusively in `aegis_ai_rca_store_v1` so the primary SOC 2 compliance workspace (`aegis_ai_soc2_demo_state_v1`) is never altered or migrated unexpectedly.
+- **Strict request/response contracts:** Both client and server validate `schemaVersion: 1`, reject `rawPayload` fields on `POST /api/rca/generate`, enforce ISO dates and enum values, and render Markdown previews safely through `SafeMarkdown` (no `dangerouslySetInnerHTML`).
+- **Sanitization scope note:** Client-side regex redaction is defense-in-depth and cannot detect every proprietary secret format or indirect PII — never paste live credentials, customer records, or confidential forensic dumps into the browser workspace.
 
 ## Demo Simulation vs Live Gemini AI
 
@@ -80,7 +106,7 @@ Each in-scope control receives a weighted score:
 
 ### 3. Readiness Trend Snapshots
 
-The demo workspace starts with sample history, which the Overview chart labels as sample data. The chart also plots saved monthly snapshots (`YYYY-MM` `periodKey`, retaining up to 12 months). Updating controls, evidence, scope, or importing backups updates the current month's snapshot automatically without fabricating historical improvements.
+The Overview chart plots real saved monthly snapshots (`YYYY-MM` `periodKey`, retaining up to 12 months). Updating controls, evidence, scope, or importing backups updates the current month's snapshot automatically without fabricating historical improvements.
 
 ## Environment Variables
 
@@ -93,6 +119,7 @@ Copy `.env.example` to `.env` for local development. Never commit `.env` or plac
 | `GEMINI_API_KEY` | *(empty)* | Google Gemini API key. Leave empty to stay in Demo Simulation mode. |
 | `GEMINI_MODEL` | `gemini-helium` | Gemini model alias used by `ai.interactions.create`. |
 | `AI_API_TOKEN` | *(empty)* | Bearer token required for live `POST /api/ai/*` endpoints. Required in production unless `ALLOW_UNAUTHENTICATED_AI="true"`. |
+| `AI_ALLOWED_ROLES` | *(empty)* | Optional comma-separated role allowlist checked against `X-User-Role` header (e.g., `admin,security_lead,grc_analyst`). |
 | `ALLOW_UNAUTHENTICATED_AI` | `false` | Set to `true` only for isolated private internal deployments without `AI_API_TOKEN`. |
 | `ALLOWED_ORIGINS` | *(empty)* | Comma-separated CORS origin allowlist (e.g., `https://your-username.github.io`). Wildcard `*` is rejected. |
 | `AI_RATE_LIMIT_MAX` | `20` | Max AI requests per client/IP per window. |
@@ -133,7 +160,7 @@ npm run dev   # Express + Vite middleware on http://localhost:3000
 
 If you want Live Gemini AI on your GitHub Pages deployment, deploy `server.ts` separately (for example, Cloud Run, Render, Fly.io, or a Node 22 VM):
 
-- Run `npm run build`, then `npm start` (`node server.ts`). The server runs in production mode unless started with `npm run dev`. Enter `AI_API_TOKEN` under **Settings → AI Configuration Status**; it is kept in memory only and must be re-entered after a reload.
+- Run with `NODE_ENV=production` and `npm start` (`node server.ts`).
 - Set `GEMINI_API_KEY`, `GEMINI_MODEL`, `AI_API_TOKEN`, and `ALLOWED_ORIGINS` (set to your exact GitHub Pages origin, e.g. `https://<username>.github.io`, **without** a trailing slash or subpath).
 - Set `TRUST_PROXY=true` when behind a reverse proxy/load balancer.
 - Use HTTPS exclusively and verify `/api/ai/status` returns `{ "configured": true, "authRequired": true }`.

@@ -6,6 +6,12 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
+import { RCA_SCHEMA_VERSION } from './src/types/rca.ts';
+import {
+  formatRcaMarkdown,
+  validateRcaGenerateRequest,
+  validateRcaReport,
+} from './src/utils/rca.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -514,6 +520,245 @@ app.post(
         return;
       }
       res.json({ content, source: 'Live Gemini', model: MODEL_NAME });
+    } catch (error) {
+      sendGeminiError(res, error);
+    }
+  }
+);
+
+app.post(
+  '/api/rca/generate',
+  aiRateLimit,
+  requireAiConfigured,
+  requireAiAuth,
+  async (req: Request, res: Response) => {
+    const validatedReq = validateRcaGenerateRequest(req.body);
+    if (!validatedReq.ok) {
+      res.status(400).json({ code: 'INVALID_INPUT', error: validatedReq.error });
+      return;
+    }
+
+    const { incident, controlContext, organizationContext } = validatedReq.request;
+
+    const systemInstruction = [
+      'You are a senior incident commander and SOC 2 GRC specialist preparing a structured Root Cause Analysis (RCA) draft.',
+      'Analyze strictly the sanitized incident metadata and control status summary provided. Do NOT request, invent, or assume raw secrets, customer PII, or unprovided forensic logs.',
+      'Include clear, evidence-grounded hypotheses, chronological timeline phases, a 5 Whys causal chain, categorized contributing factors, and verifiable corrective action items with owners, YYYY-MM-DD due dates, statuses, and verification criteria.',
+      'Output strictly valid JSON matching the required schema. Never claim official SOC 2 certification, legal clearance, or guaranteed audit passage.',
+    ].join('\n');
+
+    const prompt = [
+      `Incident: ${incident.id} — ${incident.title}`,
+      `Severity: ${incident.severity} | Status: ${incident.status} | Category: ${incident.category}`,
+      `Affected Service: ${incident.affectedService} | Detected: ${incident.detectedAt}${incident.resolvedAt ? ` | Resolved: ${incident.resolvedAt}` : ''}`,
+      `Linked Controls: ${incident.linkedControlIds.join(', ') || 'None specified'}`,
+      `Summary: ${incident.summary}`,
+      incident.notesExcerpt ? `Sanitized Notes Excerpt: ${incident.notesExcerpt}` : '',
+      organizationContext
+        ? `Organization Context: ${organizationContext.framework} · ${organizationContext.cloudEnvironment}`
+        : '',
+      controlContext && controlContext.length > 0
+        ? `Linked Control Statuses:\n${controlContext
+            .map(
+              (c) =>
+                `- ${c.id} (${c.category}): Impl=${c.implementationStatus}, EffectiveEvidence=${c.evidenceStatus}`
+            )
+            .join('\n')}`
+        : '',
+      'Generate a practical, auditable RCA draft in JSON.',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    try {
+      const interaction = await withTimeout(
+        aiClient!.interactions.create({
+          model: MODEL_NAME,
+          system_instruction: systemInstruction,
+          input: prompt,
+          generation_config: { thinking_level: 'low' },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                summary: { type: 'string' },
+                primaryHypothesis: { type: 'string' },
+                secondaryHypotheses: { type: 'array', items: { type: 'string' } },
+                confidence: { type: 'string', enum: ['Low', 'Medium', 'High'] },
+                soc2Criteria: { type: 'array', items: { type: 'string' } },
+                timeline: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      timestamp: { type: 'string' },
+                      phase: {
+                        type: 'string',
+                        enum: [
+                          'Detection',
+                          'Triage',
+                          'Containment',
+                          'Eradication',
+                          'Recovery',
+                          'Follow-up',
+                        ],
+                      },
+                      event: { type: 'string' },
+                      evidenceRef: { type: 'string' },
+                    },
+                    required: ['timestamp', 'phase', 'event'],
+                  },
+                },
+                fiveWhys: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      step: { type: 'integer' },
+                      question: { type: 'string' },
+                      answer: { type: 'string' },
+                      evidenceBasis: { type: 'string' },
+                    },
+                    required: ['step', 'question', 'answer', 'evidenceBasis'],
+                  },
+                },
+                contributingFactors: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      category: {
+                        type: 'string',
+                        enum: [
+                          'Technical',
+                          'Process',
+                          'People',
+                          'Monitoring',
+                          'Third-Party',
+                          'Change Management',
+                        ],
+                      },
+                      factor: { type: 'string' },
+                      impact: { type: 'string', enum: ['Primary', 'Secondary', 'Latent'] },
+                      linkedControlId: { type: 'string' },
+                    },
+                    required: ['category', 'factor', 'impact'],
+                  },
+                },
+                actionItems: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      title: { type: 'string' },
+                      owner: { type: 'string' },
+                      dueDate: { type: 'string' },
+                      status: {
+                        type: 'string',
+                        enum: ['Open', 'In Progress', 'Blocked', 'Verified'],
+                      },
+                      verificationCriteria: { type: 'string' },
+                      linkedControlId: { type: 'string' },
+                    },
+                    required: ['title', 'owner', 'dueDate', 'status', 'verificationCriteria'],
+                  },
+                },
+                limitations: { type: 'array', items: { type: 'string' } },
+              },
+              required: [
+                'summary',
+                'primaryHypothesis',
+                'secondaryHypotheses',
+                'confidence',
+                'soc2Criteria',
+                'timeline',
+                'fiveWhys',
+                'contributingFactors',
+                'actionItems',
+                'limitations',
+              ],
+            },
+          },
+        }),
+        REQUEST_TIMEOUT_MS
+      );
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({
+          code: 'AI_EMPTY_RESPONSE',
+          error: 'AI returned an empty RCA response.',
+        });
+        return;
+      }
+
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(rawJson) as Record<string, unknown>;
+      } catch {
+        res.status(502).json({
+          code: 'AI_INVALID_RESPONSE',
+          error: 'AI returned malformed JSON for RCA generation.',
+        });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const reportCandidate = {
+        schemaVersion: RCA_SCHEMA_VERSION,
+        id: `RCA-${incident.id}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        incidentId: incident.id,
+        summary: parsed.summary,
+        primaryHypothesis: parsed.primaryHypothesis,
+        secondaryHypotheses: parsed.secondaryHypotheses,
+        confidence: parsed.confidence,
+        soc2Criteria: parsed.soc2Criteria,
+        timeline: Array.isArray(parsed.timeline)
+          ? parsed.timeline.slice(0, 12).map((item, idx) => ({
+              id: `EVT-${idx + 1}`,
+              ...(item && typeof item === 'object' ? (item as Record<string, unknown>) : {}),
+            }))
+          : [],
+        fiveWhys: Array.isArray(parsed.fiveWhys) ? parsed.fiveWhys.slice(0, 5) : [],
+        contributingFactors: Array.isArray(parsed.contributingFactors)
+          ? parsed.contributingFactors.slice(0, 8).map((item, idx) => ({
+              id: `CF-${idx + 1}`,
+              ...(item && typeof item === 'object' ? (item as Record<string, unknown>) : {}),
+            }))
+          : [],
+        actionItems: Array.isArray(parsed.actionItems)
+          ? parsed.actionItems.slice(0, 10).map((item, idx) => ({
+              id: `ACT-${idx + 1}`,
+              ...(item && typeof item === 'object' ? (item as Record<string, unknown>) : {}),
+            }))
+          : [],
+        limitations: parsed.limitations,
+        source: 'Live Gemini' as const,
+        model: MODEL_NAME,
+        generatedAt: nowIso,
+        updatedAt: nowIso,
+        redactionSummary: incident.redactionStats,
+      };
+
+      const validatedReport = validateRcaReport(reportCandidate);
+      if (!validatedReport.ok) {
+        res.status(502).json({
+          code: 'AI_INVALID_SCHEMA',
+          error: `AI RCA output failed schema validation: ${validatedReport.error}`,
+        });
+        return;
+      }
+
+      const markdown = formatRcaMarkdown(validatedReport.report, incident);
+      res.json({
+        report: validatedReport.report,
+        markdown,
+        source: 'Live Gemini',
+        model: MODEL_NAME,
+      });
     } catch (error) {
       sendGeminiError(res, error);
     }

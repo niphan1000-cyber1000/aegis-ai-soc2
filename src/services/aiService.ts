@@ -22,7 +22,7 @@ const CLIENT_TIMEOUT_MS = 30_000;
  * Optional separately hosted backend base URL (e.g. https://api.example.com).
  * Leave empty for same-origin requests or static GitHub Pages Demo Simulation mode.
  */
-function getApiBaseUrl(): string {
+export function getApiBaseUrl(): string {
   const raw =
     typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL
       ? String(import.meta.env.VITE_API_BASE_URL)
@@ -30,7 +30,7 @@ function getApiBaseUrl(): string {
   return raw.trim().replace(/\/+$/, '');
 }
 
-function buildApiUrl(route: string): string {
+export function buildApiUrl(route: string): string {
   return `${getApiBaseUrl()}${route}`;
 }
 
@@ -41,7 +41,7 @@ export function setSessionAuthToken(token: string): void {
   inMemoryAuthToken = token.trim();
 }
 
-function buildHeaders(): Record<string, string> {
+export function buildHeaders(): Record<string, string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json',
@@ -107,7 +107,11 @@ export function buildWorkspaceSnapshot(state: AppState): string {
   ].join('\n\n');
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = CLIENT_TIMEOUT_MS): Promise<Response> {
+export async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = CLIENT_TIMEOUT_MS
+): Promise<Response> {
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -212,7 +216,7 @@ function generateMockCopilotReply(question: string, state: AppState): string {
   return `### Compliance Readiness Snapshot (DEMO SIMULATION)\n\n- **Internal Planning Estimate:** ${metrics.readinessScore}% (${metrics.implementedControls}/${metrics.totalControls} controls implemented)\n- **Verified Evidence Coverage:** ${metrics.evidenceCoveragePercent}% (${metrics.expiringEvidenceCount} expiring soon, ${metrics.expiredEvidenceCount} expired and excluded)\n- **Open Risks & Gaps:** ${metrics.openRisks} open/mitigating risks, ${metrics.criticalGaps} critical control gaps\n- **Audit Timeline:** ${metrics.daysUntilAudit} days until ${state.profile.auditTargetDate} (${metrics.overdueTasks} overdue task(s))\n\n**Recommended immediate focus:**\n1. Refresh expired evidence artifacts linked to critical controls.\n2. Assign owners and completion dates for controls marked Not Started.\n3. Run **AI Gap Analysis** to convert open deficiencies into tracked risks or timeline tasks.\n\n*Disclaimer: Simulated demo analysis based on workspace data. This tool does not certify compliance or guarantee audit passage.*`;
 }
 
-async function handleResponseOrFallback<T>(
+export async function handleResponseOrFallback<T>(
   res: Response,
   fallbackFn: () => T
 ): Promise<{ data?: T; json?: unknown }> {
